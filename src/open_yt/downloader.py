@@ -142,9 +142,11 @@ class MediaDownloader:
     def _print_bot_hint(self, error: Exception) -> None:
         """Muestra una guía clara cuando YouTube aplica verificación anti-bot."""
         if is_bot_check_error(error):
-            console.print(
-                f"[yellow]{Symbols.WARNING} {_('YouTube requested bot verification for this IP/session. Try running \"open-yt update\" or switching networks/disabling VPN.')}[/yellow]"
+            hint = _(
+                'YouTube requested bot verification for this IP/session. '
+                'Try running "open-yt update" or switching networks/disabling VPN.'
             )
+            console.print(f"[yellow]{Symbols.WARNING} {hint}[/yellow]")
 
     def download_audio(
         self,
