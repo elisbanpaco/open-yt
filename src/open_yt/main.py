@@ -133,28 +133,26 @@ def run_interactive_menu() -> None:
 
     success = False
     if choice.startswith(_("Quick Audio")):
-        success = downloader.download_audio(url)
+        success = downloader.download_audio(url, skip_info=True)
     elif choice.startswith(_("Quick Video")):
-        success = downloader.download_video(url)
+        success = downloader.download_video(url, skip_info=True)
     elif choice == _("Custom Audio Download..."):
         format_choice = safe_questionary(lambda: questionary.select(
             _("Select audio format:"), choices=["mp3", "m4a", "wav", "flac"], style=WAVE_STYLE).ask())
         quality_choice = safe_questionary(lambda: questionary.select(
             _("Select quality (kbps):"), choices=["320", "256", "192", "128"], style=WAVE_STYLE).ask())
         if format_choice and quality_choice:
-            # Override settings temporarily
-            old_fmt = settings.default_audio_format
-            old_q = settings.default_audio_quality
-            settings.default_audio_format = format_choice
-            settings.default_audio_quality = quality_choice
-            success = downloader.download_audio(url, quality=quality_choice)
-            settings.default_audio_format = old_fmt
-            settings.default_audio_quality = old_q
+            success = downloader.download_audio(
+                url,
+                quality=quality_choice,
+                audio_format=format_choice,
+                skip_info=True,
+            )
     elif choice == _("Custom Video Download..."):
         res_choice = safe_questionary(lambda: questionary.select(
             _("Select video resolution:"), choices=["2160", "1080", "720", "480", "360"], style=WAVE_STYLE).ask())
         if res_choice:
-            success = downloader.download_video(url, quality=res_choice)
+            success = downloader.download_video(url, quality=res_choice, skip_info=True)
 
     if success:
         console.print(f"\n[green]{Symbols.SUCCESS}[/green] {_('Download complete')}")
@@ -224,7 +222,7 @@ def audio_download(
     output_path = Path(output) if output else None
     downloader = MediaDownloader()
 
-    success = downloader.download_audio(url, quality=quality, output=output_path)
+    success = downloader.download_audio(url, quality=quality, output=output_path, audio_format=format)
 
     if not success:
         raise typer.Exit(1)
@@ -441,7 +439,7 @@ def update():
     else:
         console.print(f"[red]{Symbols.ERROR} {_('Could not update automatically:')}[/red] {msg}")
         if not is_frozen():
-            console.print(f"[dim]{_('Run manually:')}[/dim] [cyan]pip install --upgrade yt-dlp[/cyan]")
+            console.print(f"[dim]{_('Run manually:')}[/dim] [cyan]pip install --upgrade \"yt-dlp[default]\"[/cyan]")
 
 @app.command("get", hidden=True)
 def fast_download(
