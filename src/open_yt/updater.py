@@ -18,6 +18,16 @@ def is_403_error(exception: Exception) -> bool:
     return "403" in msg or "Forbidden" in msg or "HTTP Error 403" in msg
 
 
+def is_bot_check_error(exception: Exception) -> bool:
+    """Detecta si YouTube solicita verificación anti-bot (cookies/sesión)."""
+    msg = str(exception).lower()
+    return (
+        "confirm you’re not a bot" in msg
+        or "confirm you're not a bot" in msg
+        or "not a bot" in msg and "cookies" in msg
+    )
+
+
 def reload_yt_dlp() -> None:
     """Recarga los módulos de yt_dlp en memoria para aplicar actualizaciones en caliente."""
     for mod in list(sys.modules.keys()):
@@ -39,20 +49,21 @@ def update_engine() -> Tuple[bool, str]:
     in_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
     commands_to_try = []
 
+    pkg = "yt-dlp[default]"
     if in_venv:
         # Prioridad 1: Pip dentro del entorno virtual actual
-        commands_to_try.append([sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"])
+        commands_to_try.append([sys.executable, "-m", "pip", "install", "--upgrade", pkg])
         if shutil.which("uv"):
-            commands_to_try.append(["uv", "pip", "install", "--upgrade", "yt-dlp"])
+            commands_to_try.append(["uv", "pip", "install", "--upgrade", pkg])
     else:
         # Entorno no virtual (ejecución global o de usuario)
-        commands_to_try.append([sys.executable, "-m", "pip", "install", "--user", "--upgrade", "yt-dlp"])
+        commands_to_try.append([sys.executable, "-m", "pip", "install", "--user", "--upgrade", pkg])
         commands_to_try.append(
-            [sys.executable, "-m", "pip", "install", "--user", "--upgrade", "--break-system-packages", "yt-dlp"]
+            [sys.executable, "-m", "pip", "install", "--user", "--upgrade", "--break-system-packages", pkg]
         )
         if shutil.which("uv"):
-            commands_to_try.append(["uv", "pip", "install", "--system", "--upgrade", "yt-dlp"])
-        commands_to_try.append([sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"])
+            commands_to_try.append(["uv", "pip", "install", "--system", "--upgrade", pkg])
+        commands_to_try.append([sys.executable, "-m", "pip", "install", "--upgrade", pkg])
 
     last_error = ""
     for cmd in commands_to_try:
