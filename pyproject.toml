@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "open-yt"
-version = "0.1.3.2"
+version = "0.1.4.0"
 description = "CLI profesional y minimalista para descargar contenido de YouTube"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,7 +17,12 @@ dependencies = [
     "tomli>=2.0.1; python_version < '3.11'",
     "tomli-w>=1.2.0",
     "typer>=0.25.1",
-    "yt-dlp>=2026.10.21",
+    "yt-dlp[default]>=2026.10.21",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
 ]
 
 [project.scripts]
@@ -25,3 +30,7 @@ open-yt = "open_yt.main:cli_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/open_yt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
