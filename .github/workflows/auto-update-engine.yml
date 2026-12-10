@@ -10,8 +10,15 @@ permissions:
   contents: write
 
 jobs:
-  check-and-update:
+  prepare:
+    name: Check & Prepare yt-dlp Update
     runs-on: ubuntu-latest
+    outputs:
+      needs_update: ${{ steps.check_yt_dlp.outputs.needs_update }}
+      latest_ytdlp: ${{ steps.check_yt_dlp.outputs.latest_ytdlp }}
+      new_version: ${{ steps.bump_version.outputs.new_version }}
+      temp_branch: ${{ steps.push_temp.outputs.temp_branch }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,30 +38,46 @@ jobs:
       - name: Check latest yt-dlp version on PyPI
         id: check_yt_dlp
         run: |
-          LATEST_YTDLP=$(curl -s https://pypi.org/pypi/yt-dlp/json | jq -r '.info.version')
+          LATEST_YTDLP=$(curl -fsSL https://pypi.org/pypi/yt-dlp/json | jq -r '.info.version')
           echo "latest_ytdlp=$LATEST_YTDLP" >> "$GITHUB_OUTPUT"
 
-          CURRENT_YTDLP=$(grep -oP 'yt-dlp>=?\K[0-9.]+' pyproject.toml || echo "none")
-          echo "current_ytdlp=$CURRENT_YTDLP" >> "$GITHUB_OUTPUT"
+          python3 - "$LATEST_YTDLP" << 'EOF'
+          import os
+          import re
+          import sys
 
-          echo "Última versión en PyPI: $LATEST_YTDLP"
-          echo "Versión actual en pyproject.toml: $CURRENT_YTDLP"
+          latest_raw = sys.argv[1].strip()
+          with open("pyproject.toml", "r", encoding="utf-8") as f:
+              content = f.read()
 
-          if [ "$LATEST_YTDLP" != "$CURRENT_YTDLP" ]; then
-            echo "needs_update=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "needs_update=false" >> "$GITHUB_OUTPUT"
-          fi
+          m = re.search(r'yt-dlp(?:\[[^\]]+\])?>=([0-9.]+)', content)
+          current_raw = m.group(1) if m else ""
+
+          def parse_ver(v: str):
+              return tuple(int(p) for p in v.split(".") if p.isdigit())
+
+          latest_t = parse_ver(latest_raw)
+          current_t = parse_ver(current_raw) if current_raw else ()
+          needs_update = bool(latest_t) and latest_t > current_t
+
+          print(f"Última versión en PyPI: {latest_raw} {latest_t}")
+          print(f"Versión actual en pyproject.toml: {current_raw or 'none'} {current_t}")
+          print(f"¿Requiere actualización?: {needs_update}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"current_ytdlp={current_raw or 'none'}\n")
+              out.write(f"needs_update={'true' if needs_update else 'false'}\n")
+          EOF
 
       - name: Update dependencies and bump version
         if: steps.check_yt_dlp.outputs.needs_update == 'true'
         id: bump_version
         run: |
           LATEST="${{ steps.check_yt_dlp.outputs.latest_ytdlp }}"
-          
-          # Actualizar dependencia yt-dlp con uv
-          uv add "yt-dlp>=$LATEST"
-          
+
+          # Actualizar dependencia yt-dlp[default] con uv
+          uv add "yt-dlp[default]>=$LATEST"
+
           # Incrementar versión de parche en pyproject.toml
           python3 - << 'EOF'
           import os
@@ -63,52 +86,136 @@ jobs:
           with open('pyproject.toml', 'r', encoding='utf-8') as f:
               content = f.read()
 
-          m = re.search(r'version\s*=\s*\"([^\"]+)\"', content)
-          if m:
-              old_ver = m.group(1)
-              parts = [int(p) for p in old_ver.split('.')]
-              parts[-1] += 1
-              new_ver = '.'.join(str(p) for p in parts)
-              new_content = content[:m.start(1)] + new_ver + content[m.end(1):]
-              with open('pyproject.toml', 'w', encoding='utf-8') as f:
-                  f.write(new_content)
-              print(f"Versión actualizada: {old_ver} -> {new_ver}")
-              out_path = os.environ.get('GITHUB_OUTPUT')
-              if out_path:
-                  with open(out_path, 'a', encoding='utf-8') as out:
-                      out.write(f"new_version={new_ver}\n")
+          m = re.search(r'version\s*=\s*"([^"]+)"', content)
+          if not m:
+              raise SystemExit("Could not find version in pyproject.toml")
+
+          old_ver = m.group(1)
+          parts = [int(p) for p in old_ver.split('.')]
+          parts[-1] += 1
+          new_ver = '.'.join(str(p) for p in parts)
+          new_content = content[:m.start(1)] + new_ver + content[m.end(1):]
+          with open('pyproject.toml', 'w', encoding='utf-8') as f:
+              f.write(new_content)
+          print(f"Versión actualizada: {old_ver} -> {new_ver}")
+          out_path = os.environ.get('GITHUB_OUTPUT')
+          if out_path:
+              with open(out_path, 'a', encoding='utf-8') as out:
+                  out.write(f"new_version={new_ver}\n")
           EOF
 
-      - name: Commit and push changes
+      - name: Push update to temporary validation branch
         if: steps.check_yt_dlp.outputs.needs_update == 'true'
+        id: push_temp
         run: |
           NEW_VER="${{ steps.bump_version.outputs.new_version }}"
           LATEST="${{ steps.check_yt_dlp.outputs.latest_ytdlp }}"
-          
+          TEMP_BRANCH="auto-update/yt-dlp-${LATEST}"
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          
+
+          git checkout -b "$TEMP_BRANCH"
           git add pyproject.toml uv.lock
           git commit -m "chore(engine): auto-update yt-dlp to v${LATEST} and bump open-yt to v${NEW_VER}"
+          git push --force origin "$TEMP_BRANCH"
+
+          echo "temp_branch=$TEMP_BRANCH" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.needs_update == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.temp_branch }}
+
+  promote:
+    name: Promote Validated Update to main
+    needs: [prepare, test]
+    if: needs.prepare.outputs.needs_update == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      promoted_sha: ${{ steps.merge.outputs.promoted_sha }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fast-forward main and delete temporary branch
+        id: merge
+        run: |
+          TEMP_BRANCH="${{ needs.prepare.outputs.temp_branch }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin "$TEMP_BRANCH"
+          git merge --ff-only "origin/$TEMP_BRANCH"
           git push origin main
 
-      - name: Create GitHub Release
-        if: steps.check_yt_dlp.outputs.needs_update == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROMOTED_SHA=$(git rev-parse HEAD)
+          echo "promoted_sha=$PROMOTED_SHA" >> "$GITHUB_OUTPUT"
+
+          git push origin --delete "$TEMP_BRANCH" || true
+
+  release:
+    needs: [prepare, promote]
+    if: needs.prepare.outputs.needs_update == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: v${{ needs.prepare.outputs.new_version }}
+      title: "open-yt v${{ needs.prepare.outputs.new_version }} (Motor yt-dlp ${{ needs.prepare.outputs.latest_ytdlp }})"
+      notes: |
+        ### Actualización automática del motor de descargas
+
+        - **yt-dlp**: Actualizado a la versión `${{ needs.prepare.outputs.latest_ytdlp }}`.
+        - Validado automáticamente con pruebas unitarias y smoke tests en Linux, Windows y macOS.
+
+        _Actualización periódica generada por GitHub Actions._
+      ref: main
+      create_release: true
+
+  rollback:
+    name: Clean Rollback on Failure
+    needs: [prepare, test, promote, release]
+    if: >-
+      always() &&
+      needs.prepare.outputs.needs_update == 'true' &&
+      (needs.test.result == 'failure' || needs.promote.result == 'failure' || needs.release.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Clean up temporary validation branch
         run: |
-          NEW_VER="${{ steps.bump_version.outputs.new_version }}"
-          LATEST="${{ steps.check_yt_dlp.outputs.latest_ytdlp }}"
-          
-          cat << EOF > release_notes.md
-          ### Actualización automática del motor de descargas
+          TEMP_BRANCH="${{ needs.prepare.outputs.temp_branch }}"
+          if [ -n "$TEMP_BRANCH" ]; then
+            git push origin --delete "$TEMP_BRANCH" 2>/dev/null || true
+          fi
 
-          - **yt-dlp**: Actualizado a la versión \`${LATEST}\` para evadir bloqueos de YouTube (HTTP 403 Forbidden).
-          - Los binarios ejecutables para Windows, Linux y macOS se compilarán automáticamente a continuación.
+      - name: Revert main commit and remove partial release if promoted
+        if: needs.promote.result == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.prepare.outputs.new_version }}
+          PROMOTED_SHA: ${{ needs.promote.outputs.promoted_sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Deleting partial release $TAG..."
+            gh release delete "$TAG" --yes --cleanup-tag
+          else
+            git push origin --delete "$TAG" 2>/dev/null || true
+          fi
 
-          _Actualización periódica generada por GitHub Actions._
-          EOF
-          
-          gh release create "v${NEW_VER}" \
-            --title "open-yt v${NEW_VER} (Motor yt-dlp ${LATEST})" \
-            --notes-file release_notes.md
+          if [ -n "$PROMOTED_SHA" ]; then
+            echo "Reverting commit $PROMOTED_SHA on main..."
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git revert --no-edit "$PROMOTED_SHA"
+            git push origin main
+          fi
